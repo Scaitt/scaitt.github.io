@@ -205,7 +205,7 @@ async function sbUpsertStock(slug, stock, fileName) {
   }
 }
 
-const CENTROS = ['Martorell', 'Baleares', 'CIM Vallés', 'Lleida', 'Manresa', 'Montmeló'];
+const CENTROS = ['Martorell', 'Baleares', 'CIM Vallés', 'Lleida', 'Manresa', 'Montmeló', 'SGO'];
 
 const BASE_USERS = [
   { usuario: 'martorell', passwordHash: '87f02245ffb80847b9272b39136f10e30e6ea09a3ed5eb7aa128a354def5aaa2', centro: 'Martorell', role: 'centro' },
@@ -214,6 +214,7 @@ const BASE_USERS = [
   { usuario: 'lleida', passwordHash: '812e6803a171d3545c9c3a1ae2fb88d565f6d1138159e9cbd843b45cc3faf863', centro: 'Lleida', role: 'centro' },
   { usuario: 'manresa', passwordHash: '17a3ee434e2c9b3873684c252851c64bcb906d486d1ccf3d19c38c1b8332ead8', centro: 'Manresa', role: 'centro' },
   { usuario: 'montmelo', passwordHash: 'b04ceeb3ab820154587d1de3769ee916b82e3cb16913beef1f0230ddef8bdaeb', centro: 'Montmeló', role: 'centro' },
+  { usuario: 'sgo', passwordHash: '671b9bd63ec6bb6e8d609f6bf418231edc552a5b96301bbee922d5615bdc766a', centro: 'SGO', role: 'centro' },
   { usuario: 'comercial', passwordHash: '5b40bcefa1d0290ce7127f2e1388892f4c1f5043d41e87c6d7d1daf72d069343', centro: null, role: 'comercial' },
   { usuario: 'admin', passwordHash: '9c4a8ac7f759f78efa494345bd889a1e9a97c005733a2f173787e8cc5567b1e3', centro: null, role: 'admin' }
 ];
