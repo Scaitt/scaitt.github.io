@@ -353,10 +353,17 @@ function normCode(s) {
   return String(s == null ? '' : s).trim().toUpperCase();
 }
 
-// Ubicaciones: se comparan sin espacios, puntos ni guiones, porque se anotan de varias formas
+// Ubicaciones: se comparan sin espacios, puntos, comas ni guiones, porque se anotan de varias formas
 // (en Manresa "A 3", "A  3", "A.3" y "A3", o "E1-2-7" frente a "E1.2.7" de SDS, son la misma ubicación).
+// Referencias solo numéricas: sin ceros a la izquierda (SDS las muestra con ceros, "0001583843",
+// el exporte sin ellos, "1583843", y la pistola puede leer cualquiera de las dos).
+function normRef(s) {
+  const c = normCode(s);
+  return /^\d+$/.test(c) ? c.replace(/^0+(?=\d)/, '') : c;
+}
+
 function normUbic(s) {
-  return normCode(s).replace(/[\s.\-]+/g, '');
+  return normCode(s).replace(/[\s.,\-]+/g, '');
 }
 
 // byRef: compara solo por referencia, sin ubicaciones (stock cedido a clientes, usuario comercial).
@@ -373,7 +380,7 @@ function computeReconciliation(stock, scans, centro, byRef) {
   if (sinUbic) {
     const seen = {};
     scansRaw.forEach((s) => {
-      const r = normCode(s.referencia), k = normUbic(s.ubicacion);
+      const r = normRef(s.referencia), k = normUbic(s.ubicacion);
       if (!k || seen[r + '||' + k]) return;
       seen[r + '||' + k] = true;
       (locsByRef[r] = locsByRef[r] || []).push(normCode(s.ubicacion));
@@ -384,7 +391,7 @@ function computeReconciliation(stock, scans, centro, byRef) {
   const norm = (r) => {
     const k = porRef ? '' : normUbic(r.ubicacion);
     if (k && !label[k]) label[k] = normCode(r.ubicacion).replace(/\s+/g, ' ');
-    return Object.assign({}, r, { ubicacion: k, referencia: normCode(r.referencia) });
+    return Object.assign({}, r, { ubicacion: k, referencia: normRef(r.referencia) });
   };
   const show = (k) => label[k] || k;
   let theo = theoRaw.map(norm);
@@ -891,7 +898,7 @@ function ReportTab({ stock, scans, centro, usuario, comercial, dataSlug }) {
     const iv = setInterval(loadChecks, POLL_MS);
     return () => clearInterval(iv);
   }, [loadChecks]);
-  const rowKey = (r) => normCode(r.referencia) + '||' + normUbic(r.ubicacionTeorica && r.ubicacionTeorica !== '-' ? r.ubicacionTeorica : r.ubicacionReal);
+  const rowKey = (r) => normRef(r.referencia) + '||' + normUbic(r.ubicacionTeorica && r.ubicacionTeorica !== '-' ? r.ubicacionTeorica : r.ubicacionReal);
   const toggleCheck = async (k) => {
     const on = !checks[k];
     setChecks((prev) => { const n = Object.assign({}, prev); if (on) n[k] = true; else delete n[k]; return n; });
@@ -907,7 +914,36 @@ function ReportTab({ stock, scans, centro, usuario, comercial, dataSlug }) {
     }
   };
   const contabilizadas = results.filter((r) => checks[rowKey(r)]).length;
-  const filtered = results
+
+  // Orden "como SDS" (LOKCOD ARTGRP ART): por ubicación y, dentro, en el orden del Excel cargado,
+  // que ya viene por grupo de piezas y referencia. El Nº empieza en 1 en cada ubicación, como las
+  // listas de recuento de SDS. Las referencias que no están en el teórico van al final.
+  const [orden, setOrden] = useState(() => loadLocal('scaitt-orden-informe', 'excel'));
+  const changeOrden = (v) => { setOrden(v); saveLocal('scaitt-orden-informe', v); };
+  const sorted = useMemo(() => {
+    if (orden !== 'sds' || comercial) return results;
+    const loc = (r) => (r.ubicacionTeorica && r.ubicacionTeorica !== '-' ? String(r.ubicacionTeorica).toUpperCase() : '\uffff');
+    return results.map((r, i) => ({ r, i })).sort((a, b) => {
+      const la = loc(a.r), lb = loc(b.r);
+      if (la !== lb) return la < lb ? -1 : 1;
+      return a.i - b.i;
+    }).map((x) => x.r);
+  }, [results, orden, comercial]);
+  const lineNo = useMemo(() => {
+    const m = new Map();
+    const perLoc = {};
+    sorted.forEach((r, i) => {
+      if (orden === 'sds' && !comercial) {
+        const l = r.ubicacionTeorica && r.ubicacionTeorica !== '-' ? r.ubicacionTeorica : '(sin ubicación)';
+        perLoc[l] = (perLoc[l] || 0) + 1;
+        m.set(r, perLoc[l]);
+      } else {
+        m.set(r, i + 1);
+      }
+    });
+    return m;
+  }, [sorted, orden, comercial]);
+  const filtered = sorted
     .filter((r) => filter === 'all' || r.status === filter)
     .filter((r) => chkFilter === 'all' || (chkFilter === 'done') === !!checks[rowKey(r)]);
 
@@ -931,12 +967,12 @@ function ReportTab({ stock, scans, centro, usuario, comercial, dataSlug }) {
       { header: 'Cant. teórica', width: 13, num: true }, { header: 'Cant. física', width: 13, num: true },
       { header: 'Diferencia', width: 12, num: true }, { header: 'Contabilizado', width: 14 }
     ]);
-    const recRows = results.map((r, idx) => {
+    const recRows = sorted.map((r) => {
       const meta = STATUS_META[r.status] || STATUS_META.faltante;
       const teo = Number(r.cantidadTeorica) || 0;
       const fis = Number(r.cantidadFisica) || 0;
       const ubic = comercial ? [] : [r.ubicacionTeorica, r.ubicacionReal];
-      return { status: r.status, statusCol: 1, values: [idx + 1, meta.label, r.referencia, r.descripcion].concat(ubic, [teo, fis, fis - teo, checks[rowKey(r)] ? 'Sí' : '']) };
+      return { status: r.status, statusCol: 1, values: [lineNo.get(r), meta.label, r.referencia, r.descripcion].concat(ubic, [teo, fis, fis - teo, checks[rowKey(r)] ? 'Sí' : '']) };
     });
     const summary = [
       ['Total unidades leídas', totalLeidos], ['% Coincidencia', pct + '%'],
@@ -981,6 +1017,12 @@ function ReportTab({ stock, scans, centro, usuario, comercial, dataSlug }) {
               <option value="inesperado">Referencia inesperada</option>
               <option value="faltante">Faltante</option>
             </select>
+            {!comercial && (
+              <select value={orden} onChange={(e) => changeOrden(e.target.value)}>
+                <option value="excel">Orden: como el Excel cargado</option>
+                <option value="sds">Orden: como SDS (ubicación, grupo, referencia)</option>
+              </select>
+            )}
             <select value={chkFilter} onChange={(e) => setChkFilter(e.target.value)}>
               <option value="all">Contabilizadas y sin contabilizar</option>
               <option value="pend">Solo sin contabilizar</option>
@@ -1004,7 +1046,7 @@ function ReportTab({ stock, scans, centro, usuario, comercial, dataSlug }) {
                   return (
                   <tr key={k + '|' + i} className={checks[k] ? 'row-done' : undefined}>
                     <td><input type="checkbox" className="chk" checked={!!checks[k]} onChange={() => toggleCheck(k)} aria-label="Contabilizado" /></td>
-                    <td className="num muted">{i + 1}</td>
+                    <td className="num muted">{lineNo.get(row)}</td>
                     <td><Badge status={row.status} /></td>
                     <td>{row.referencia}</td><td>{row.descripcion}</td>
                     {!comercial && <td>{row.ubicacionTeorica}</td>}{!comercial && <td>{row.ubicacionReal}</td>}
