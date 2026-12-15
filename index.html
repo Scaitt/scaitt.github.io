@@ -978,8 +978,12 @@ function ReportTab({ stock, scans, centro, usuario, comercial, dataSlug }) {
   const exportExcel = () => {
     const now = new Date();
     const fecha = now.toLocaleDateString('es-ES') + ' ' + now.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
-    const subtitle = (comercial ? 'Cliente: ' : 'Centro: ') + centro + '   ·   Generado: ' + fecha + (usuario ? '   ·   Por: ' + usuario : '');
-    const count = (st) => results.filter((r) => r.status === st).length;
+    const subtitle = (comercial ? 'Cliente: ' : 'Centro: ') + centro
+      + (ubicFiltro ? '   ·   Ubicación: ' + (ubicFiltro === '-' ? 'no están en el teórico' : ubicFiltro) : '')
+      + '   ·   Generado: ' + fecha + (usuario ? '   ·   Por: ' + usuario : '');
+    // Se exporta lo que se ve en pantalla: misma ubicación, filtros, orden y nº de línea.
+    const rowsExp = filtered;
+    const count = (st) => rowsExp.filter((r) => r.status === st).length;
 
     const recCols = [
       { header: 'Nº', width: 7, num: true }, { header: 'Estado', width: 22 }, { header: 'Referencia', width: 18 }, { header: 'Descripción', width: 36 }
@@ -987,15 +991,18 @@ function ReportTab({ stock, scans, centro, usuario, comercial, dataSlug }) {
       { header: 'Cant. teórica', width: 13, num: true }, { header: 'Cant. física', width: 13, num: true },
       { header: 'Diferencia', width: 12, num: true }, { header: 'Contabilizado', width: 14 }
     ]);
-    const recRows = sorted.map((r) => {
+    const recRows = rowsExp.map((r) => {
       const meta = STATUS_META[r.status] || STATUS_META.faltante;
       const teo = Number(r.cantidadTeorica) || 0;
       const fis = Number(r.cantidadFisica) || 0;
       const ubic = comercial ? [] : [r.ubicacionTeorica, r.ubicacionReal];
       return { status: r.status, statusCol: 1, values: [lineNo.get(r), meta.label, r.referencia, r.descripcion].concat(ubic, [teo, fis, fis - teo, checks[rowKey(r)] ? 'Sí' : '']) };
     });
+    const teoExp = rowsExp.filter((r) => r.status !== 'inesperado').length;
+    const pctExp = teoExp > 0 ? Math.round((count('ok') / teoExp) * 100) : 0;
+    const leidasExp = Math.round(rowsExp.reduce((a, r) => a + (Number(r.cantidadFisica) || 0), 0) * 100) / 100;
     const summary = [
-      ['Total unidades leídas', totalLeidos], ['% Coincidencia', pct + '%'],
+      ['Líneas', rowsExp.length], ['Total unidades leídas', ubicFiltro ? leidasExp : totalLeidos], ['% Coincidencia', (ubicFiltro ? pctExp : pct) + '%'],
       ['OK', count('ok')], ['Descuadre cantidad', count('descuadre')]
     ].concat(comercial ? [] : [['Desubicado (crítico)', count('desubicado')]]).concat([
       ['Referencia inesperada', count('inesperado')], ['Faltante', count('faltante')]
@@ -1005,13 +1012,13 @@ function ReportTab({ stock, scans, centro, usuario, comercial, dataSlug }) {
     const lecCols = [{ header: 'Fecha y hora', width: 18 }]
       .concat(comercial ? [] : [{ header: 'Ubicación', width: 18 }])
       .concat([{ header: 'Referencia', width: 18 }, { header: 'Cantidad', width: 12, num: true }, { header: 'Unidad', width: 10 }]);
-    const lecRows = scans.filter((s) => s.centro === centro).slice().reverse().map((s) => ({
+    const lecRows = scans.filter((s) => s.centro === centro && (!ubicFiltro || ubicFiltro === '-' || normUbic(s.ubicacion) === normUbic(ubicFiltro))).slice().reverse().map((s) => ({
       values: [s.ts ? new Date(s.ts).toLocaleString('es-ES') : ''].concat(comercial ? [] : [s.ubicacion], [s.referencia, Number(s.cantidad) || 0, s.unidad === 'm' ? 'Metros' : 'Uds'])
     }));
     const lecSheet = buildStyledSheet('SCAITT · Lecturas registradas', subtitle, [], lecCols, lecRows);
 
     const stamp = now.toISOString().slice(0, 10);
-    downloadWorkbook((comercial ? 'SCAITT_stock_cedido_' : 'SCAITT_reconciliacion_') + centro.replace(/\s+/g, '_') + '_' + stamp + '.xlsx',
+    downloadWorkbook((comercial ? 'SCAITT_stock_cedido_' : 'SCAITT_reconciliacion_') + centro.replace(/\s+/g, '_') + (ubicFiltro && ubicFiltro !== '-' ? '_' + ubicFiltro.replace(/[^\w.-]+/g, '_') : '') + '_' + stamp + '.xlsx',
       [['Reconciliación', recSheet], ['Lecturas', lecSheet]]);
   };
 
