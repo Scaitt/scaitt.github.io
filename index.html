@@ -87,6 +87,7 @@
   input.kb-target { border-color: var(--accent); }
   input.chk { width: 22px; height: 22px; min-height: 0; padding: 0; margin: 0; accent-color: var(--accent); cursor: pointer; }
   tr.row-done td { opacity: 0.55; }
+  tr.loc-head td { font-weight: 700; padding-top: 18px; border-bottom: 2px solid currentColor; }
   .unit-toggle { display: inline-flex; border: 1.5px solid var(--border); border-radius: 999px; overflow: hidden; }
   .unit-toggle button { appearance: none; border: none; background: transparent; color: var(--fg); font-weight: 700; font-size: 13px; padding: 6px 12px; cursor: pointer; touch-action: manipulation; }
   .unit-toggle button.on { background: var(--accent); color: var(--accent-fg); }
@@ -987,7 +988,8 @@ function ReportTab({ stock, scans, centro, usuario, comercial, dataSlug }) {
     return m;
   }, [sorted, orden, comercial]);
   // Filtro por ubicación teórica: así la web enseña la misma lista que SDS para esa ubicación.
-  const [ubicFiltro, setUbicFiltro] = useState('');
+  // En SDS cada ubicación es una lista de recuento aparte; por defecto se abre la de STD (la general),
+  // y se recuerda la ubicación elegida en cada centro.
   const ubicOpciones = useMemo(() => {
     const m = new Map();
     sorted.forEach((r) => {
@@ -996,6 +998,14 @@ function ReportTab({ stock, scans, centro, usuario, comercial, dataSlug }) {
     });
     return Array.from(m.entries());
   }, [sorted]);
+  const [ubicSel, setUbicSel] = useState(() => loadLocal('scaitt-ubic-filtro', {}));
+  const setUbicFiltro = (v) => {
+    setUbicSel((prev) => { const n = Object.assign({}, prev, { [dataSlug]: v }); saveLocal('scaitt-ubic-filtro', n); return n; });
+  };
+  const ubicGuardada = ubicSel[dataSlug];
+  const ubicFiltro = (ubicGuardada === '' || ubicOpciones.some(([l]) => l === ubicGuardada))
+    ? ubicGuardada
+    : (!comercial && orden === 'sds' && ubicOpciones.some(([l]) => l === 'STD') ? 'STD' : '');
   // Buscador: nº de línea (el de SDS con orden "como SDS" y la ubicación elegida), referencia o descripción.
   const [busca, setBusca] = useState('');
   const q = busca.trim().toUpperCase();
@@ -1125,8 +1135,15 @@ function ReportTab({ stock, scans, centro, usuario, comercial, dataSlug }) {
               <tbody>
                 {filtered.map((row, i) => {
                   const k = rowKey(row);
+                  // Con todas las ubicaciones y orden SDS, una cabecera por lista de SDS: el Nº vuelve a 1 en cada una.
+                  const l = ubicLista(row);
+                  const cabecera = !comercial && orden === 'sds' && !ubicFiltro && (i === 0 || ubicLista(filtered[i - 1]) !== l);
                   return (
-                  <tr key={k + '|' + i} className={checks[k] ? 'row-done' : undefined}>
+                  <React.Fragment key={k + '|' + i}>
+                  {cabecera && (
+                    <tr className="loc-head"><td colSpan={9}>{l === '-' ? 'No están en el teórico' : 'Lista SDS · Ubicación ' + l}</td></tr>
+                  )}
+                  <tr className={checks[k] ? 'row-done' : undefined}>
                     <td><input type="checkbox" className="chk" checked={!!checks[k]} onChange={() => toggleCheck(k)} aria-label="Contabilizado" /></td>
                     <td className="num muted">{lineNo.get(row)}</td>
                     <td><Badge status={row.status} /></td>
@@ -1134,6 +1151,7 @@ function ReportTab({ stock, scans, centro, usuario, comercial, dataSlug }) {
                     {!comercial && <td>{row.ubicacionTeorica}</td>}{!comercial && <td>{row.ubicacionReal}</td>}
                     <td className="num">{row.cantidadTeorica}</td><td className="num">{row.cantidadFisica}</td>
                   </tr>
+                  </React.Fragment>
                   );
                 })}
               </tbody>
