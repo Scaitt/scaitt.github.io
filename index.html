@@ -87,6 +87,9 @@
   input.kb-target { border-color: var(--accent); }
   input.chk { width: 22px; height: 22px; min-height: 0; padding: 0; margin: 0; accent-color: var(--accent); cursor: pointer; }
   tr.row-done td { opacity: 0.55; }
+  .unit-toggle { display: inline-flex; border: 1.5px solid var(--border); border-radius: 999px; overflow: hidden; }
+  .unit-toggle button { appearance: none; border: none; background: transparent; color: var(--fg); font-weight: 700; font-size: 13px; padding: 6px 12px; cursor: pointer; touch-action: manipulation; }
+  .unit-toggle button.on { background: var(--accent); color: var(--accent-fg); }
   .keypad .btn { min-height: 46px; padding: 0; font-size: 20px; font-weight: 700; justify-content: center; }
   table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
   th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); }
@@ -159,7 +162,13 @@ async function sbInsertScans(rows) {
     headers: Object.assign({}, SB_HEADERS, { Prefer: 'resolution=ignore-duplicates,return=minimal' }),
     body: JSON.stringify(rows)
   });
-  if (!res.ok) throw new Error('Supabase write failed: ' + res.status);
+  if (!res.ok) {
+    const txt = await res.text().catch(() => '');
+    if (res.status === 400 && txt.indexOf('unidad') !== -1 && rows.some((r) => 'unidad' in r)) {
+      return sbInsertScans(rows.map((r) => { const c = Object.assign({}, r); delete c.unidad; return c; }));
+    }
+    throw new Error('Supabase write failed: ' + res.status);
+  }
 }
 
 async function sbDeleteScans(filter) {
@@ -550,7 +559,8 @@ function ScanTab({ scans, onSave, onDeleteLast, comercial }) {
     }
     const qty = cantidad.trim() === '' ? 1 : parsed;
     setSaveError('');
-    onSave({ ubicacion: comercial ? '' : ubicacion.trim(), referencia: referencia.trim(), cantidad: qty });
+    onSave({ ubicacion: comercial ? '' : ubicacion.trim(), referencia: referencia.trim(), cantidad: qty, unidad: unidad });
+    setUnidad('uds');
     setUbicacion('');
     setReferencia('');
     setCantidad('');
@@ -564,6 +574,7 @@ function ScanTab({ scans, onSave, onDeleteLast, comercial }) {
     }, 0);
   };
 
+  const [unidad, setUnidad] = useState('uds');
   const [target, setTarget] = useState('cant');
   const [abc, setAbc] = useState(false);
   const fields = {
@@ -630,7 +641,13 @@ function ScanTab({ scans, onSave, onDeleteLast, comercial }) {
               placeholder="Escanear referencia" />
           </div>
           <div className="field">
-            <label htmlFor="in-cant">{comercial ? '2.' : '3.'} Cantidad</label>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <label htmlFor="in-cant">{comercial ? '2.' : '3.'} Cantidad {unidad === 'm' ? '(metros)' : '(unidades)'}</label>
+              <div className="unit-toggle" onMouseDown={(e) => e.preventDefault()}>
+                <button type="button" className={unidad === 'uds' ? 'on' : ''} onClick={() => setUnidad('uds')}>Uds</button>
+                <button type="button" className={unidad === 'm' ? 'on' : ''} onClick={() => setUnidad('m')}>Metros</button>
+              </div>
+            </div>
             <input id="in-cant" ref={refCantidad} value={cantidad} className={target === 'cant' ? 'kb-target' : undefined}
               autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck="false" inputMode="none"
               onFocus={() => pick('cant')}
@@ -695,7 +712,7 @@ function ScanTab({ scans, onSave, onDeleteLast, comercial }) {
         {recent.length === 0 && <div className="muted">Todavía no hay lecturas registradas.</div>}
         {recent.map((r, i) => (
           <div className="history-row" key={r.id}>
-            <div><strong>{r.referencia}</strong>{r.ubicacion && <React.Fragment> &middot; <code>{r.ubicacion}</code></React.Fragment>} &middot; x{r.cantidad}</div>
+            <div><strong>{r.referencia}</strong>{r.ubicacion && <React.Fragment> &middot; <code>{r.ubicacion}</code></React.Fragment>} &middot; x{r.cantidad}{r.unidad === 'm' ? ' m' : ''}</div>
             <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
               <span className="muted" style={{ fontSize: 12.5 }}>{new Date(r.ts).toLocaleTimeString()}</span>
               {i === 0 && (
@@ -931,9 +948,9 @@ function ReportTab({ stock, scans, centro, usuario, comercial, dataSlug }) {
 
     const lecCols = [{ header: 'Fecha y hora', width: 18 }]
       .concat(comercial ? [] : [{ header: 'Ubicación', width: 18 }])
-      .concat([{ header: 'Referencia', width: 18 }, { header: 'Cantidad', width: 12, num: true }]);
+      .concat([{ header: 'Referencia', width: 18 }, { header: 'Cantidad', width: 12, num: true }, { header: 'Unidad', width: 10 }]);
     const lecRows = scans.filter((s) => s.centro === centro).slice().reverse().map((s) => ({
-      values: [s.ts ? new Date(s.ts).toLocaleString('es-ES') : ''].concat(comercial ? [] : [s.ubicacion], [s.referencia, Number(s.cantidad) || 0])
+      values: [s.ts ? new Date(s.ts).toLocaleString('es-ES') : ''].concat(comercial ? [] : [s.ubicacion], [s.referencia, Number(s.cantidad) || 0, s.unidad === 'm' ? 'Metros' : 'Uds'])
     }));
     const lecSheet = buildStyledSheet('SCAITT · Lecturas registradas', subtitle, [], lecCols, lecRows);
 
@@ -1313,7 +1330,7 @@ function App() {
       if (old.length) saveLocal(pendingKey, loadLocal(pendingKey, []).concat(old));
       saveLocal('scaitt-migrated-' + slug, true);
     }
-    const toRow = (s) => ({ id: s.id, centro_slug: slug, ubicacion: s.ubicacion, referencia: s.referencia, cantidad: s.cantidad, ts: s.ts, usuario: s.usuario || '' });
+    const toRow = (s) => ({ id: s.id, centro_slug: slug, ubicacion: s.ubicacion, referencia: s.referencia, cantidad: s.cantidad, ts: s.ts, usuario: s.usuario || '', unidad: s.unidad || 'uds' });
     const pending = loadLocal(pendingKey, []);
     if (pending.length) {
       try { await sbInsertScans(pending.map(toRow)); } catch (err) { /* se reintenta en la próxima sincronización */ }
@@ -1322,7 +1339,7 @@ function App() {
       const rows = await sbGetScans(slug);
       const server = rows.map((r) => ({
         id: r.id, centro: centro, ubicacion: r.ubicacion || '', referencia: r.referencia || '',
-        cantidad: Number(r.cantidad) || 0, ts: Number(r.ts) || 0, usuario: r.usuario || ''
+        cantidad: Number(r.cantidad) || 0, ts: Number(r.ts) || 0, usuario: r.usuario || '', unidad: r.unidad || 'uds'
       }));
       const onServer = {};
       server.forEach((s) => { onServer[s.id] = true; });
@@ -1380,7 +1397,7 @@ function App() {
     saveLocal(pendingKey, loadLocal(pendingKey, []).concat([full]));
     saveLocal(mineKey, [full.id].concat(loadLocal(mineKey, [])).slice(0, 200));
     setScans((prev) => [full].concat(prev));
-    sbInsertScans([{ id: full.id, centro_slug: slug, ubicacion: full.ubicacion, referencia: full.referencia, cantidad: full.cantidad, ts: full.ts, usuario: full.usuario }])
+    sbInsertScans([{ id: full.id, centro_slug: slug, ubicacion: full.ubicacion, referencia: full.referencia, cantidad: full.cantidad, ts: full.ts, usuario: full.usuario, unidad: full.unidad || 'uds' }])
       .then(() => setConnError(''))
       .catch(() => setConnError('Sin conexión: las lecturas se guardan en este dispositivo y se subirán al recuperar la conexión.'));
   }, [slug, centro, user, pendingKey, mineKey]);
