@@ -953,7 +953,16 @@ function ReportTab({ stock, scans, centro, usuario, comercial, dataSlug }) {
     });
     return Array.from(m.entries());
   }, [sorted]);
+  // Buscador: nº de línea (el de SDS con orden "como SDS" y la ubicación elegida), referencia o descripción.
+  const [busca, setBusca] = useState('');
+  const q = busca.trim().toUpperCase();
+  const qRef = normRef(q);
+  const esLinea = /^\d{1,4}$/.test(q);
+  const coincide = (r) => !q
+    || (esLinea ? String(lineNo.get(r)) === q
+      : normRef(r.referencia).indexOf(qRef) !== -1 || String(r.descripcion || '').toUpperCase().indexOf(q) !== -1);
   const filtered = sorted
+    .filter(coincide)
     .filter((r) => !ubicFiltro || (r.ubicacionTeorica && r.ubicacionTeorica !== '-' ? r.ubicacionTeorica : '-') === ubicFiltro)
     .filter((r) => filter === 'all' || r.status === filter)
     .filter((r) => chkFilter === 'all' || (chkFilter === 'done') === !!checks[rowKey(r)]);
@@ -1049,6 +1058,10 @@ function ReportTab({ stock, scans, centro, usuario, comercial, dataSlug }) {
             </select>
             <button className="btn btn-secondary" onClick={exportExcel}>Exportar Excel</button>
           </div>
+        </div>
+        <div className="field" style={{ marginBottom: 10 }}>
+          <input type="search" value={busca} onChange={(e) => setBusca(e.target.value)} inputMode="text"
+            placeholder="Buscar: nº de línea de SDS (hasta 4 cifras), referencia o descripción" autoComplete="off" autoCorrect="off" spellCheck="false" />
         </div>
         <div className="muted" style={{ fontSize: 13, margin: '-4px 0 10px' }}>Contabilizadas: <strong>{contabilizadas}</strong> de {results.length} &middot; marca la casilla de cada línea que ya hayas contabilizado.</div>
         {chkError && <div className="error-box">{chkError}</div>}
