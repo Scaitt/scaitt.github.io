@@ -342,6 +342,11 @@ function normCode(s) {
   return String(s == null ? '' : s).trim().toUpperCase();
 }
 
+// Ubicaciones: el guion y el punto cuentan igual (en Manresa se anotaron "T3.5" donde el sistema pone "T3-5").
+function normUbic(s) {
+  return normCode(s).replace(/-/g, '.');
+}
+
 // byRef: compara solo por referencia, sin ubicaciones (stock cedido a clientes, usuario comercial).
 function computeReconciliation(stock, scans, centro, byRef) {
   // El stock ya se guarda por centro; una fila sin centro pertenece al centro actual.
@@ -355,12 +360,12 @@ function computeReconciliation(stock, scans, centro, byRef) {
   const locsByRef = {};
   if (sinUbic) {
     scansRaw.forEach((s) => {
-      const r = normCode(s.referencia), u = normCode(s.ubicacion);
+      const r = normCode(s.referencia), u = normUbic(s.ubicacion);
       if (!locsByRef[r]) locsByRef[r] = [];
       if (u && locsByRef[r].indexOf(u) === -1) locsByRef[r].push(u);
     });
   }
-  const norm = (r) => Object.assign({}, r, { ubicacion: porRef ? '' : normCode(r.ubicacion), referencia: normCode(r.referencia) });
+  const norm = (r) => Object.assign({}, r, { ubicacion: porRef ? '' : normUbic(r.ubicacion), referencia: normCode(r.referencia) });
   let theo = theoRaw.map(norm);
   const centroScans = scansRaw.map(norm);
   // Una fila por ubicación + referencia (o solo referencia en modo comercial), sumando cantidades
