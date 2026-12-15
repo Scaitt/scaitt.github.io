@@ -915,14 +915,18 @@ function ReportTab({ stock, scans, centro, usuario, comercial, dataSlug }) {
   };
   const contabilizadas = results.filter((r) => checks[rowKey(r)]).length;
 
-  // Orden "como SDS" (LOKCOD ARTGRP ART): por ubicación y, dentro, en el orden del Excel cargado,
-  // que ya viene por grupo de piezas y referencia. El Nº empieza en 1 en cada ubicación, como las
-  // listas de recuento de SDS. Las referencias que no están en el teórico van al final.
-  // Por defecto, orden como SDS (para comparar línea a línea con las listas de recuento de SDS).
-  const [orden, setOrden] = useState(() => loadLocal('scaitt-orden-informe-v2', 'sds'));
-  const changeOrden = (v) => { setOrden(v); saveLocal('scaitt-orden-informe-v2', v); };
+  // Orden de las listas de recuento de SDS (LOKCOD ARTGRP ART). El Excel teórico es el exporte de SDS
+  // y ya viene por grupo de piezas y referencia, con todas las referencias (también las de stock 0).
+  //  - 'sds': lista completa en el orden del Excel, Nº seguido = nº de línea de SDS (lista de zona STD).
+  //  - 'ubic': por ubicación y, dentro, en el orden del Excel; el Nº empieza en 1 en cada ubicación.
+  // Las referencias que no están en el teórico van al final, sin Nº (no existen en la lista de SDS).
+  const [orden, setOrden] = useState(() => {
+    const v = loadLocal('scaitt-orden-informe-v3', 'sds');
+    return v === 'ubic' ? 'ubic' : 'sds';
+  });
+  const changeOrden = (v) => { setOrden(v); saveLocal('scaitt-orden-informe-v3', v); };
   const sorted = useMemo(() => {
-    if (orden !== 'sds' || comercial) return results;
+    if (orden !== 'ubic' || comercial) return results;
     const loc = (r) => (r.ubicacionTeorica && r.ubicacionTeorica !== '-' ? String(r.ubicacionTeorica).toUpperCase() : '\uffff');
     return results.map((r, i) => ({ r, i })).sort((a, b) => {
       const la = loc(a.r), lb = loc(b.r);
@@ -933,13 +937,18 @@ function ReportTab({ stock, scans, centro, usuario, comercial, dataSlug }) {
   const lineNo = useMemo(() => {
     const m = new Map();
     const perLoc = {};
-    sorted.forEach((r, i) => {
-      if (orden === 'sds' && !comercial) {
+    let n = 0;
+    sorted.forEach((r) => {
+      if (comercial) {
+        m.set(r, ++n);
+      } else if (r.status === 'inesperado') {
+        m.set(r, '');
+      } else if (orden === 'ubic') {
         const l = r.ubicacionTeorica && r.ubicacionTeorica !== '-' ? r.ubicacionTeorica : '(sin ubicación)';
         perLoc[l] = (perLoc[l] || 0) + 1;
         m.set(r, perLoc[l]);
       } else {
-        m.set(r, i + 1);
+        m.set(r, ++n);
       }
     });
     return m;
@@ -1047,8 +1056,8 @@ function ReportTab({ stock, scans, centro, usuario, comercial, dataSlug }) {
             </select>
             {!comercial && (
               <select value={orden} onChange={(e) => changeOrden(e.target.value)}>
-                <option value="sds">Orden: como SDS (ubicación, grupo, referencia)</option>
-                <option value="excel">Orden: como el Excel cargado</option>
+                <option value="sds">Orden: como SDS (grupo, referencia · Nº = línea de SDS)</option>
+                <option value="ubic">Orden: por ubicación (Nº por ubicación)</option>
               </select>
             )}
             {!comercial && (
