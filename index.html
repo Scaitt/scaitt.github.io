@@ -294,10 +294,10 @@ function parseWorkbook(arrayBuffer, isCsv) {
     // CSV en UTF-8: se lee como texto para no romper acentos. Si no es UTF-8 válido (p. ej. Windows-1252), se lee como antes.
     try {
       const text = new TextDecoder('utf-8', { fatal: true }).decode(arrayBuffer);
-      wb = XLSX.read(text.replace(/^﻿/, ''), { type: 'string' });
+      wb = XLSX.read(text.replace(/^﻿/, ''), { type: 'string', raw: true });
     } catch (err) { wb = null; }
   }
-  if (!wb) wb = XLSX.read(arrayBuffer, { type: 'array' });
+  if (!wb) wb = XLSX.read(arrayBuffer, isCsv ? { type: 'array', raw: true } : { type: 'array' });
   // Primera hoja con datos válidos (algunos exportes, como Sage X3, ponen antes una hoja técnica).
   for (let i = 0; i < wb.SheetNames.length; i++) {
     const rows = parseSheet(wb.Sheets[wb.SheetNames[i]]);
@@ -307,7 +307,19 @@ function parseWorkbook(arrayBuffer, isCsv) {
 }
 
 function parseSheet(ws) {
-  const raw = XLSX.utils.sheet_to_json(ws, { defval: '' });
+  // La cabecera es la primera fila con una columna "Referencia" (algunos informes llevan antes
+  // un bloque de filtros). Las filas sin referencia (subtotales, totales) se descartan.
+  const grid = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+  const known = ['referenc', 'descrip', 'ubicac', 'cantidad', 'stock', 'piezas', 'existenc', 'centro'];
+  const score = (r) => r.filter((c) => { const t = String(c).trim().toLowerCase(); return known.some((k) => t.indexOf(k) !== -1); }).length;
+  const hi = grid.slice(0, 60).findIndex((r) => score(r) >= 2 && r.some((c) => String(c).trim().toLowerCase().indexOf('referenc') === 0));
+  if (hi < 0) return [];
+  const headers = grid[hi].map((h, i) => String(h).trim() || ('col' + i));
+  const raw = grid.slice(hi + 1).map((r) => {
+    const o = {};
+    headers.forEach((h, i) => { if (!(h in o)) o[h] = r[i] === undefined ? '' : r[i]; });
+    return o;
+  });
   return raw
     .map((row) => {
       const kCentro = findKey(row, 'centro');
@@ -334,9 +346,23 @@ function normCode(s) {
 function computeReconciliation(stock, scans, centro, byRef) {
   // El stock ya se guarda por centro; una fila sin centro pertenece al centro actual.
   const slug = slugify(centro);
-  const norm = (r) => Object.assign({}, r, { ubicacion: byRef ? '' : normCode(r.ubicacion), referencia: normCode(r.referencia) });
-  let theo = stock.filter((r) => !r.centro || slugify(r.centro) === slug).map(norm);
-  const centroScans = scans.filter((r) => slugify(r.centro || centro) === slug).map(norm);
+  const theoRaw = stock.filter((r) => !r.centro || slugify(r.centro) === slug);
+  const scansRaw = scans.filter((r) => slugify(r.centro || centro) === slug);
+  // Si el stock teórico no trae ubicaciones (p. ej. exporte de SDS), se compara solo por referencia;
+  // las ubicaciones leídas se muestran igualmente en "Ubicación real".
+  const sinUbic = !byRef && theoRaw.length > 0 && theoRaw.every((r) => !String(r.ubicacion || '').trim());
+  const porRef = byRef || sinUbic;
+  const locsByRef = {};
+  if (sinUbic) {
+    scansRaw.forEach((s) => {
+      const r = normCode(s.referencia), u = normCode(s.ubicacion);
+      if (!locsByRef[r]) locsByRef[r] = [];
+      if (u && locsByRef[r].indexOf(u) === -1) locsByRef[r].push(u);
+    });
+  }
+  const norm = (r) => Object.assign({}, r, { ubicacion: porRef ? '' : normCode(r.ubicacion), referencia: normCode(r.referencia) });
+  let theo = theoRaw.map(norm);
+  const centroScans = scansRaw.map(norm);
   // Una fila por ubicación + referencia (o solo referencia en modo comercial), sumando cantidades
   // si se repite en el Excel (p. ej. stock de varios clientes en la misma ubicación).
   const byKey = {};
@@ -372,7 +398,7 @@ function computeReconciliation(stock, scans, centro, byRef) {
       used[key] = true;
       results.push(Object.assign({}, base, {
         status: found === t.cantidad ? 'ok' : 'descuadre',
-        ubicacionReal: t.ubicacion, cantidadFisica: found
+        ubicacionReal: sinUbic ? (locsByRef[t.referencia] || []).join(', ') : t.ubicacion, cantidadFisica: found
       }));
     } else {
       const otherLocs = scannedByRef[t.referencia];
@@ -396,7 +422,7 @@ function computeReconciliation(stock, scans, centro, byRef) {
     if (!theoRefs[ref]) {
       results.push({
         status: 'inesperado', referencia: ref, descripcion: '(no está en el stock teórico)',
-        ubicacionTeorica: '-', ubicacionReal: ubic, cantidadTeorica: 0, cantidadFisica: scannedMap[key]
+        ubicacionTeorica: '-', ubicacionReal: sinUbic ? (locsByRef[ref] || []).join(', ') : ubic, cantidadTeorica: 0, cantidadFisica: scannedMap[key]
       });
     }
   });
