@@ -713,7 +713,7 @@ function UploadTab({ stock, fileName, onUpload, onClear, onRefresh, comercial })
     reader.readAsArrayBuffer(file);
   };
 
-  const totalUnits = stock.reduce((sum, r) => sum + (r.cantidad || 0), 0);
+  const totalUnits = Math.round(stock.reduce((sum, r) => sum + (r.cantidad || 0), 0) * 100) / 100;
   const totalCentros = new Set(stock.map((r) => r.centro)).size;
 
   return (
@@ -845,7 +845,7 @@ function ReportTab({ stock, scans, centro, usuario, comercial }) {
   const desubicadas = results.filter((r) => r.status === 'desubicado').length;
   const descuadres = results.filter((r) => r.status === 'descuadre').length;
   const faltantes = results.filter((r) => r.status === 'faltante').length;
-  const totalLeidos = scans.filter((r) => r.centro === centro).reduce((sum, r) => sum + r.cantidad, 0);
+  const totalLeidos = Math.round(scans.filter((r) => r.centro === centro).reduce((sum, r) => sum + r.cantidad, 0) * 100) / 100;
 
   const exportExcel = () => {
     const now = new Date();
