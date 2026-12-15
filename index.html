@@ -85,6 +85,8 @@
   .keypad-wrap { max-width: 460px; margin-top: 16px; }
   .keypad-target { font-size: 13px; margin-bottom: 6px; }
   input.kb-target { border-color: var(--accent); }
+  input.chk { width: 22px; height: 22px; min-height: 0; padding: 0; margin: 0; accent-color: var(--accent); cursor: pointer; }
+  tr.row-done td { opacity: 0.55; }
   .keypad .btn { min-height: 46px; padding: 0; font-size: 20px; font-weight: 700; justify-content: center; }
   table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
   th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); }
@@ -849,10 +851,48 @@ function downloadWorkbook(filename, sheets) {
   URL.revokeObjectURL(url);
 }
 
-function ReportTab({ stock, scans, centro, usuario, comercial }) {
+function ReportTab({ stock, scans, centro, usuario, comercial, dataSlug }) {
   const [filter, setFilter] = useState('all');
   const results = useMemo(() => computeReconciliation(stock, scans, centro, comercial), [stock, scans, centro, comercial]);
-  const filtered = filter === 'all' ? results : results.filter((r) => r.status === filter);
+
+  // Marcas de "contabilizado": se guardan en el servidor (fila chk-<centro> de centro_stock),
+  // así se ven en todos los dispositivos y no se pierden al recargar.
+  const chkSlug = 'chk-' + dataSlug;
+  const [checks, setChecks] = useState({});
+  const [chkFilter, setChkFilter] = useState('all');
+  const [chkError, setChkError] = useState('');
+  const loadChecks = useCallback(async () => {
+    try {
+      const row = await sbGetStock(chkSlug);
+      const m = {};
+      ((row && row.stock) || []).forEach((k) => { m[k] = true; });
+      setChecks(m);
+    } catch (err) { /* sin conexión: se mantienen las marcas que hay en pantalla */ }
+  }, [chkSlug]);
+  useEffect(() => {
+    loadChecks();
+    const iv = setInterval(loadChecks, POLL_MS);
+    return () => clearInterval(iv);
+  }, [loadChecks]);
+  const rowKey = (r) => normCode(r.referencia) + '||' + normUbic(r.ubicacionTeorica && r.ubicacionTeorica !== '-' ? r.ubicacionTeorica : r.ubicacionReal);
+  const toggleCheck = async (k) => {
+    const on = !checks[k];
+    setChecks((prev) => { const n = Object.assign({}, prev); if (on) n[k] = true; else delete n[k]; return n; });
+    try {
+      const row = await sbGetStock(chkSlug);
+      const set = new Set((row && row.stock) || []);
+      if (on) set.add(k); else set.delete(k);
+      await sbUpsertStock(chkSlug, Array.from(set), '');
+      setChkError('');
+    } catch (err) {
+      setChkError('No se pudo guardar la marca. Revisa la conexión.');
+      loadChecks();
+    }
+  };
+  const contabilizadas = results.filter((r) => checks[rowKey(r)]).length;
+  const filtered = results
+    .filter((r) => filter === 'all' || r.status === filter)
+    .filter((r) => chkFilter === 'all' || (chkFilter === 'done') === !!checks[rowKey(r)]);
 
   const theoCount = results.filter((r) => r.status !== 'inesperado').length;
   const okCount = results.filter((r) => r.status === 'ok').length;
@@ -872,14 +912,14 @@ function ReportTab({ stock, scans, centro, usuario, comercial }) {
       { header: 'Estado', width: 22 }, { header: 'Referencia', width: 18 }, { header: 'Descripción', width: 36 }
     ].concat(comercial ? [] : [{ header: 'Ubicación teórica', width: 18 }, { header: 'Ubicación real', width: 18 }]).concat([
       { header: 'Cant. teórica', width: 13, num: true }, { header: 'Cant. física', width: 13, num: true },
-      { header: 'Diferencia', width: 12, num: true }
+      { header: 'Diferencia', width: 12, num: true }, { header: 'Contabilizado', width: 14 }
     ]);
     const recRows = results.map((r) => {
       const meta = STATUS_META[r.status] || STATUS_META.faltante;
       const teo = Number(r.cantidadTeorica) || 0;
       const fis = Number(r.cantidadFisica) || 0;
       const ubic = comercial ? [] : [r.ubicacionTeorica, r.ubicacionReal];
-      return { status: r.status, statusCol: 0, values: [meta.label, r.referencia, r.descripcion].concat(ubic, [teo, fis, fis - teo]) };
+      return { status: r.status, statusCol: 0, values: [meta.label, r.referencia, r.descripcion].concat(ubic, [teo, fis, fis - teo, checks[rowKey(r)] ? 'Sí' : '']) };
     });
     const summary = [
       ['Total unidades leídas', totalLeidos], ['% Coincidencia', pct + '%'],
@@ -924,25 +964,36 @@ function ReportTab({ stock, scans, centro, usuario, comercial }) {
               <option value="inesperado">Referencia inesperada</option>
               <option value="faltante">Faltante</option>
             </select>
+            <select value={chkFilter} onChange={(e) => setChkFilter(e.target.value)}>
+              <option value="all">Contabilizadas y sin contabilizar</option>
+              <option value="pend">Solo sin contabilizar</option>
+              <option value="done">Solo contabilizadas</option>
+            </select>
             <button className="btn btn-secondary" onClick={exportExcel}>Exportar Excel</button>
           </div>
         </div>
-        {filtered.length === 0 && <div className="muted" style={{ padding: '20px 0' }}>Carga el stock teórico y registra lecturas para ver el informe.</div>}
+        <div className="muted" style={{ fontSize: 13, margin: '-4px 0 10px' }}>Contabilizadas: <strong>{contabilizadas}</strong> de {results.length} &middot; marca la casilla de cada línea que ya hayas contabilizado.</div>
+        {chkError && <div className="error-box">{chkError}</div>}
+        {filtered.length === 0 && <div className="muted" style={{ padding: '20px 0' }}>{results.length ? 'No hay líneas con estos filtros.' : 'Carga el stock teórico y registra lecturas para ver el informe.'}</div>}
         {filtered.length > 0 && (
           <div className="table-wrap">
             <table>
               <thead>
-                <tr><th>Estado</th><th>Referencia</th><th>Descripción</th>{!comercial && <th>Ubic. Teórica</th>}{!comercial && <th>Ubic. Real</th>}<th className="num">Cant. Teórica</th><th className="num">Cant. Física</th></tr>
+                <tr><th title="Contabilizado">✓</th><th>Estado</th><th>Referencia</th><th>Descripción</th>{!comercial && <th>Ubic. Teórica</th>}{!comercial && <th>Ubic. Real</th>}<th className="num">Cant. Teórica</th><th className="num">Cant. Física</th></tr>
               </thead>
               <tbody>
-                {filtered.map((row, i) => (
-                  <tr key={i}>
+                {filtered.map((row, i) => {
+                  const k = rowKey(row);
+                  return (
+                  <tr key={k + '|' + i} className={checks[k] ? 'row-done' : undefined}>
+                    <td><input type="checkbox" className="chk" checked={!!checks[k]} onChange={() => toggleCheck(k)} aria-label="Contabilizado" /></td>
                     <td><Badge status={row.status} /></td>
                     <td>{row.referencia}</td><td>{row.descripcion}</td>
                     {!comercial && <td>{row.ubicacionTeorica}</td>}{!comercial && <td>{row.ubicacionReal}</td>}
                     <td className="num">{row.cantidadTeorica}</td><td className="num">{row.cantidadFisica}</td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -1348,6 +1399,7 @@ function App() {
     setStock([]); setFileName(''); setScans([]);
     saveLocal(pendingKey, []);
     sbUpsertStock(slug, [], '').catch(() => {});
+    sbUpsertStock('chk-' + slug, [], '').catch(() => {});
     sbDeleteScans('centro_slug=eq.' + encodeURIComponent(slug)).catch(() => setConnError('No se pudieron borrar las lecturas en el servidor.'));
   }, [slug, pendingKey]);
 
@@ -1387,7 +1439,7 @@ function App() {
         {usersError && activeTab === 'users' && <div className="error-box">{usersError}</div>}
         {activeTab === 'scan' && <ScanTab scans={scans} onSave={handleSaveScan} onDeleteLast={handleDeleteLastScan} comercial={isComercial} />}
         {activeTab === 'upload' && <UploadTab stock={stock} fileName={fileName} onUpload={handleUpload} onClear={handleClearStock} onRefresh={refreshAll} comercial={isComercial} />}
-        {activeTab === 'report' && <ReportTab stock={stock} scans={scans} centro={centro} usuario={user.usuario} comercial={isComercial} />}
+        {activeTab === 'report' && <ReportTab stock={stock} scans={scans} centro={centro} usuario={user.usuario} comercial={isComercial} dataSlug={slug} />}
         {activeTab === 'users' && isAdmin && (
           <UsersTab
             users={users} currentUser={user.usuario}
