@@ -918,8 +918,9 @@ function ReportTab({ stock, scans, centro, usuario, comercial, dataSlug }) {
   // Orden "como SDS" (LOKCOD ARTGRP ART): por ubicación y, dentro, en el orden del Excel cargado,
   // que ya viene por grupo de piezas y referencia. El Nº empieza en 1 en cada ubicación, como las
   // listas de recuento de SDS. Las referencias que no están en el teórico van al final.
-  const [orden, setOrden] = useState(() => loadLocal('scaitt-orden-informe', 'excel'));
-  const changeOrden = (v) => { setOrden(v); saveLocal('scaitt-orden-informe', v); };
+  // Por defecto, orden como SDS (para comparar línea a línea con las listas de recuento de SDS).
+  const [orden, setOrden] = useState(() => loadLocal('scaitt-orden-informe-v2', 'sds'));
+  const changeOrden = (v) => { setOrden(v); saveLocal('scaitt-orden-informe-v2', v); };
   const sorted = useMemo(() => {
     if (orden !== 'sds' || comercial) return results;
     const loc = (r) => (r.ubicacionTeorica && r.ubicacionTeorica !== '-' ? String(r.ubicacionTeorica).toUpperCase() : '\uffff');
@@ -1046,8 +1047,8 @@ function ReportTab({ stock, scans, centro, usuario, comercial, dataSlug }) {
             </select>
             {!comercial && (
               <select value={orden} onChange={(e) => changeOrden(e.target.value)}>
-                <option value="excel">Orden: como el Excel cargado</option>
                 <option value="sds">Orden: como SDS (ubicación, grupo, referencia)</option>
+                <option value="excel">Orden: como el Excel cargado</option>
               </select>
             )}
             {!comercial && (
