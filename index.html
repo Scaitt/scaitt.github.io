@@ -342,9 +342,10 @@ function normCode(s) {
   return String(s == null ? '' : s).trim().toUpperCase();
 }
 
-// Ubicaciones: el guion y el punto cuentan igual (en Manresa se anotaron "T3.5" donde el sistema pone "T3-5").
+// Ubicaciones: se comparan sin espacios, puntos ni guiones, porque se anotan de varias formas
+// (en Manresa "A 3", "A  3", "A.3" y "A3", o "E1-2-7" frente a "E1.2.7" de SDS, son la misma ubicación).
 function normUbic(s) {
-  return normCode(s).replace(/-/g, '.');
+  return normCode(s).replace(/[\s.\-]+/g, '');
 }
 
 // byRef: compara solo por referencia, sin ubicaciones (stock cedido a clientes, usuario comercial).
@@ -359,13 +360,22 @@ function computeReconciliation(stock, scans, centro, byRef) {
   const porRef = byRef || sinUbic;
   const locsByRef = {};
   if (sinUbic) {
+    const seen = {};
     scansRaw.forEach((s) => {
-      const r = normCode(s.referencia), u = normUbic(s.ubicacion);
-      if (!locsByRef[r]) locsByRef[r] = [];
-      if (u && locsByRef[r].indexOf(u) === -1) locsByRef[r].push(u);
+      const r = normCode(s.referencia), k = normUbic(s.ubicacion);
+      if (!k || seen[r + '||' + k]) return;
+      seen[r + '||' + k] = true;
+      (locsByRef[r] = locsByRef[r] || []).push(normCode(s.ubicacion));
     });
   }
-  const norm = (r) => Object.assign({}, r, { ubicacion: porRef ? '' : normUbic(r.ubicacion), referencia: normCode(r.referencia) });
+  // Se compara con la ubicación normalizada, pero se muestra como está escrita (la de SDS si existe).
+  const label = {};
+  const norm = (r) => {
+    const k = porRef ? '' : normUbic(r.ubicacion);
+    if (k && !label[k]) label[k] = normCode(r.ubicacion).replace(/\s+/g, ' ');
+    return Object.assign({}, r, { ubicacion: k, referencia: normCode(r.referencia) });
+  };
+  const show = (k) => label[k] || k;
   let theo = theoRaw.map(norm);
   const centroScans = scansRaw.map(norm);
   // Una fila por ubicación + referencia (o solo referencia en modo comercial), sumando cantidades
@@ -397,13 +407,13 @@ function computeReconciliation(stock, scans, centro, byRef) {
     const found = scannedMap[key];
     const base = {
       referencia: t.referencia, descripcion: t.descripcion,
-      ubicacionTeorica: t.ubicacion, cantidadTeorica: t.cantidad
+      ubicacionTeorica: show(t.ubicacion), cantidadTeorica: t.cantidad
     };
     if (found !== undefined) {
       used[key] = true;
       results.push(Object.assign({}, base, {
         status: found === t.cantidad ? 'ok' : 'descuadre',
-        ubicacionReal: sinUbic ? (locsByRef[t.referencia] || []).join(', ') : t.ubicacion, cantidadFisica: found
+        ubicacionReal: sinUbic ? (locsByRef[t.referencia] || []).join(', ') : show(t.ubicacion), cantidadFisica: found
       }));
     } else {
       const otherLocs = scannedByRef[t.referencia];
@@ -411,7 +421,7 @@ function computeReconciliation(stock, scans, centro, byRef) {
         const names = Object.keys(otherLocs);
         names.forEach((loc) => { used[loc + '||' + t.referencia] = true; });
         const total = names.reduce((sum, l) => sum + otherLocs[l], 0);
-        results.push(Object.assign({}, base, { status: 'desubicado', ubicacionReal: names.join(', '), cantidadFisica: total }));
+        results.push(Object.assign({}, base, { status: 'desubicado', ubicacionReal: names.map(show).join(', '), cantidadFisica: total }));
       } else {
         results.push(Object.assign({}, base, { status: 'faltante', ubicacionReal: '-', cantidadFisica: 0 }));
       }
@@ -427,7 +437,7 @@ function computeReconciliation(stock, scans, centro, byRef) {
     if (!theoRefs[ref]) {
       results.push({
         status: 'inesperado', referencia: ref, descripcion: '(no está en el stock teórico)',
-        ubicacionTeorica: '-', ubicacionReal: sinUbic ? (locsByRef[ref] || []).join(', ') : ubic, cantidadTeorica: 0, cantidadFisica: scannedMap[key]
+        ubicacionTeorica: '-', ubicacionReal: sinUbic ? (locsByRef[ref] || []).join(', ') : show(ubic), cantidadTeorica: 0, cantidadFisica: scannedMap[key]
       });
     }
   });
