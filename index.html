@@ -1021,11 +1021,14 @@ function ReportTab({ stock, scans, centro, usuario, comercial, dataSlug }) {
     .filter((r) => chkFilter === 'all' || (chkFilter === 'done') === !!checks[rowKey(r)]);
 
   const theoCount = results.filter((r) => r.status !== 'inesperado').length;
+  // Líneas contadas: líneas del teórico (referencia + ubicación) con al menos una lectura.
+  const lineasContadas = results.filter((r) => r.status !== 'inesperado' && r.status !== 'faltante').length;
   const okCount = results.filter((r) => r.status === 'ok').length;
   const pct = theoCount > 0 ? Math.round((okCount / theoCount) * 100) : 0;
   const desubicadas = results.filter((r) => r.status === 'desubicado').length;
   const descuadres = results.filter((r) => r.status === 'descuadre').length;
-  const faltantes = results.filter((r) => r.status === 'faltante').length;
+  // Faltantes: sin ninguna lectura y con stock teórico; las de teórico 0 sin leer no faltan (0 = 0).
+  const faltantes = results.filter((r) => r.status === 'faltante' && (Number(r.cantidadTeorica) || 0) > 0).length;
   const totalLeidos = Math.round(scans.filter((r) => r.centro === centro).reduce((sum, r) => sum + r.cantidad, 0) * 100) / 100;
 
   const exportExcel = () => {
@@ -1078,12 +1081,12 @@ function ReportTab({ stock, scans, centro, usuario, comercial, dataSlug }) {
   return (
     <React.Fragment>
       <div className="kpi-grid">
-        <div className="kpi"><div className="num">{totalLeidos}</div><div className="label">Total unidades leídas</div></div>
+        <div className="kpi"><div className="num">{lineasContadas}<span style={{ fontSize: '0.5em', fontWeight: 400, opacity: 0.7 }}> / {theoCount}</span></div><div className="label">Líneas contadas</div></div>
         <div className="kpi"><div className="num">{pct}%</div><div className="label">% Coincidencia</div></div>
         {comercial
           ? <div className="kpi"><div className="num">{descuadres}</div><div className="label">Referencias con descuadre</div></div>
           : <div className="kpi"><div className="num">{desubicadas}</div><div className="label">Referencias desubicadas</div></div>}
-        <div className="kpi"><div className="num">{faltantes}</div><div className="label">Referencias faltantes</div></div>
+        <div className="kpi"><div className="num">{faltantes}</div><div className="label">Líneas faltantes (teórico &gt; 0, sin leer)</div></div>
       </div>
       <div className="card">
         <div className="toolbar">
