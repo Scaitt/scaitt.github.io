@@ -331,8 +331,16 @@ function parseSheet(ws) {
     headers.forEach((h, i) => { if (!(h in o)) o[h] = r[i] === undefined ? '' : r[i]; });
     return o;
   });
+  // El exporte de SDS pone el grupo de piezas (AC, AD, SC, 72...) solo en la primera fila de cada grupo:
+  // se arrastra a las filas siguientes. Hace falta para numerar como las listas de recuento de SDS.
+  // Solo cuenta en filas con referencia: las de "Subtotal:" / "Total" no cambian el grupo.
+  let grupoActual = '';
   return raw
     .map((row) => {
+      const kGrupo = findKey(row, 'grupo');
+      const kRef0 = findKey(row, 'referenc');
+      const g = kGrupo ? String(row[kGrupo]).trim() : '';
+      if (g && kRef0 && String(row[kRef0]).trim()) grupoActual = g;
       const kCentro = findKey(row, 'centro');
       const kUbic = findKey(row, 'ubicac');
       const kRef = findKey(row, 'referenc');
@@ -343,7 +351,8 @@ function parseSheet(ws) {
         ubicacion: kUbic ? String(row[kUbic]).trim() : '',
         referencia: kRef ? String(row[kRef]).trim() : '',
         descripcion: kDesc ? String(row[kDesc]).trim() : '',
-        cantidad: kCant ? (parseFloat(String(row[kCant]).replace(',', '.')) || 0) : 0
+        cantidad: kCant ? (parseFloat(String(row[kCant]).replace(',', '.')) || 0) : 0,
+        grupo: kGrupo ? grupoActual : ''
       };
     })
     .filter((r) => r.referencia);
@@ -364,6 +373,29 @@ function normRef(s) {
 
 function normUbic(s) {
   return normCode(s).replace(/[\s.,\-]+/g, '');
+}
+
+// Orden de caracteres de SDS (EBCDIC, como el AS/400): espacio y signos, minúsculas, mayúsculas y por último
+// cifras. Por eso en SDS "000IDSPOR1" va antes que "000IDS0001" y "000S931085" antes que "9042030102".
+const EBCDIC_ORDEN = " .<(+|&!$*);-/,%_>?:#@'=\"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+function sdsSortKey(s) {
+  let k = '';
+  const str = String(s == null ? '' : s);
+  for (let i = 0; i < str.length; i++) {
+    const p = EBCDIC_ORDEN.indexOf(str[i]);
+    k += String.fromCharCode(p === -1 ? 200 + str.charCodeAt(i) : 100 + p);
+  }
+  return k;
+}
+// SDS guarda la referencia con 10 caracteres, rellenada con ceros a la izquierda ("0001583843").
+function sdsRef(ref) {
+  const r = normCode(ref);
+  return r.length < 10 ? '0'.repeat(10 - r.length) + r : r;
+}
+// Ubicación de la lista de recuento de SDS a la que pertenece una línea; las piezas sin ubicación van en STD.
+function ubicLista(r) {
+  if (r.status === 'inesperado') return '-';
+  return r.ubicacionTeorica && r.ubicacionTeorica !== '-' ? r.ubicacionTeorica : 'STD';
 }
 
 // byRef: compara solo por referencia, sin ubicaciones (stock cedido a clientes, usuario comercial).
@@ -424,7 +456,7 @@ function computeReconciliation(stock, scans, centro, byRef) {
     const key = t.ubicacion + '||' + t.referencia;
     const found = scannedMap[key];
     const base = {
-      referencia: t.referencia, descripcion: t.descripcion,
+      referencia: t.referencia, descripcion: t.descripcion, grupo: t.grupo || '',
       ubicacionTeorica: show(t.ubicacion), cantidadTeorica: t.cantidad
     };
     if (found !== undefined) {
@@ -915,24 +947,25 @@ function ReportTab({ stock, scans, centro, usuario, comercial, dataSlug }) {
   };
   const contabilizadas = results.filter((r) => checks[rowKey(r)]).length;
 
-  // Orden de las listas de recuento de SDS (LOKCOD ARTGRP ART). El Excel teórico es el exporte de SDS
-  // y ya viene por grupo de piezas y referencia, con todas las referencias (también las de stock 0).
-  //  - 'sds': lista completa en el orden del Excel, Nº seguido = nº de línea de SDS (lista de zona STD).
-  //  - 'ubic': por ubicación y, dentro, en el orden del Excel; el Nº empieza en 1 en cada ubicación.
+  // Orden de las listas de recuento de SDS (LOKCOD ARTGRP ART): por ubicación, grupo de piezas y referencia,
+  // con el orden de caracteres de SDS (letras antes que números, referencia rellenada a 10 con ceros).
+  // El Nº empieza en 1 en cada ubicación, como en SDS: con la ubicación elegida en el filtro (p. ej. STD)
+  // el Nº es el nº de línea de la lista de recuento de SDS. Las piezas sin ubicación van en STD, como en SDS.
   // Las referencias que no están en el teórico van al final, sin Nº (no existen en la lista de SDS).
   const [orden, setOrden] = useState(() => {
-    const v = loadLocal('scaitt-orden-informe-v3', 'sds');
-    return v === 'ubic' ? 'ubic' : 'sds';
+    const v = loadLocal('scaitt-orden-informe-v4', 'sds');
+    return v === 'excel' ? 'excel' : 'sds';
   });
-  const changeOrden = (v) => { setOrden(v); saveLocal('scaitt-orden-informe-v3', v); };
+  const changeOrden = (v) => { setOrden(v); saveLocal('scaitt-orden-informe-v4', v); };
   const sorted = useMemo(() => {
-    if (orden !== 'ubic' || comercial) return results;
-    const loc = (r) => (r.ubicacionTeorica && r.ubicacionTeorica !== '-' ? String(r.ubicacionTeorica).toUpperCase() : '\uffff');
-    return results.map((r, i) => ({ r, i })).sort((a, b) => {
-      const la = loc(a.r), lb = loc(b.r);
-      if (la !== lb) return la < lb ? -1 : 1;
-      return a.i - b.i;
-    }).map((x) => x.r);
+    if (orden !== 'sds' || comercial) return results;
+    const keyed = results.map((r, i) => ({
+      r, i, inesp: r.status === 'inesperado' ? 1 : 0,
+      l: sdsSortKey(ubicLista(r)), g: sdsSortKey(r.grupo || ''), ref: sdsSortKey(sdsRef(r.referencia))
+    }));
+    const cmp = (x, y) => (x < y ? -1 : x > y ? 1 : 0);
+    return keyed.sort((a, b) => (a.inesp - b.inesp) || cmp(a.l, b.l) || cmp(a.g, b.g) || cmp(a.ref, b.ref) || (a.i - b.i))
+      .map((x) => x.r);
   }, [results, orden, comercial]);
   const lineNo = useMemo(() => {
     const m = new Map();
@@ -943,8 +976,8 @@ function ReportTab({ stock, scans, centro, usuario, comercial, dataSlug }) {
         m.set(r, ++n);
       } else if (r.status === 'inesperado') {
         m.set(r, '');
-      } else if (orden === 'ubic') {
-        const l = r.ubicacionTeorica && r.ubicacionTeorica !== '-' ? r.ubicacionTeorica : '(sin ubicación)';
+      } else if (orden === 'sds') {
+        const l = ubicLista(r);
         perLoc[l] = (perLoc[l] || 0) + 1;
         m.set(r, perLoc[l]);
       } else {
@@ -958,7 +991,7 @@ function ReportTab({ stock, scans, centro, usuario, comercial, dataSlug }) {
   const ubicOpciones = useMemo(() => {
     const m = new Map();
     sorted.forEach((r) => {
-      const l = r.ubicacionTeorica && r.ubicacionTeorica !== '-' ? r.ubicacionTeorica : '-';
+      const l = ubicLista(r);
       m.set(l, (m.get(l) || 0) + 1);
     });
     return Array.from(m.entries());
@@ -973,7 +1006,7 @@ function ReportTab({ stock, scans, centro, usuario, comercial, dataSlug }) {
       : normRef(r.referencia).indexOf(qRef) !== -1 || String(r.descripcion || '').toUpperCase().indexOf(q) !== -1);
   const filtered = sorted
     .filter(coincide)
-    .filter((r) => !ubicFiltro || (r.ubicacionTeorica && r.ubicacionTeorica !== '-' ? r.ubicacionTeorica : '-') === ubicFiltro)
+    .filter((r) => !ubicFiltro || ubicLista(r) === ubicFiltro)
     .filter((r) => filter === 'all' || r.status === filter)
     .filter((r) => chkFilter === 'all' || (chkFilter === 'done') === !!checks[rowKey(r)]);
 
@@ -1056,8 +1089,8 @@ function ReportTab({ stock, scans, centro, usuario, comercial, dataSlug }) {
             </select>
             {!comercial && (
               <select value={orden} onChange={(e) => changeOrden(e.target.value)}>
-                <option value="sds">Orden: como SDS (grupo, referencia · Nº = línea de SDS)</option>
-                <option value="ubic">Orden: por ubicación (Nº por ubicación)</option>
+                <option value="sds">Orden: como SDS (ubicación, grupo, referencia · Nº = línea de SDS)</option>
+                <option value="excel">Orden: como el Excel cargado</option>
               </select>
             )}
             {!comercial && (
