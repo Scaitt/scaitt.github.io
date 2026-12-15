@@ -943,7 +943,18 @@ function ReportTab({ stock, scans, centro, usuario, comercial, dataSlug }) {
     });
     return m;
   }, [sorted, orden, comercial]);
+  // Filtro por ubicación teórica: así la web enseña la misma lista que SDS para esa ubicación.
+  const [ubicFiltro, setUbicFiltro] = useState('');
+  const ubicOpciones = useMemo(() => {
+    const m = new Map();
+    sorted.forEach((r) => {
+      const l = r.ubicacionTeorica && r.ubicacionTeorica !== '-' ? r.ubicacionTeorica : '-';
+      m.set(l, (m.get(l) || 0) + 1);
+    });
+    return Array.from(m.entries());
+  }, [sorted]);
   const filtered = sorted
+    .filter((r) => !ubicFiltro || (r.ubicacionTeorica && r.ubicacionTeorica !== '-' ? r.ubicacionTeorica : '-') === ubicFiltro)
     .filter((r) => filter === 'all' || r.status === filter)
     .filter((r) => chkFilter === 'all' || (chkFilter === 'done') === !!checks[rowKey(r)]);
 
@@ -1021,6 +1032,14 @@ function ReportTab({ stock, scans, centro, usuario, comercial, dataSlug }) {
               <select value={orden} onChange={(e) => changeOrden(e.target.value)}>
                 <option value="excel">Orden: como el Excel cargado</option>
                 <option value="sds">Orden: como SDS (ubicación, grupo, referencia)</option>
+              </select>
+            )}
+            {!comercial && (
+              <select value={ubicFiltro} onChange={(e) => setUbicFiltro(e.target.value)}>
+                <option value="">Todas las ubicaciones</option>
+                {ubicOpciones.map(([l, n]) => (
+                  <option key={l} value={l}>{l === '-' ? 'No están en el teórico' : 'Ubicación ' + l} ({n})</option>
+                ))}
               </select>
             )}
             <select value={chkFilter} onChange={(e) => setChkFilter(e.target.value)}>
